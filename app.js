@@ -2,7 +2,7 @@
   "use strict";
 
   const ICAO = {
-    A:"Alpha",B:"Bravo",C:"Charlie",D:"Delta",E:"Echo",F:"Foxtrot",G:"Golf",H:"Hotel",I:"India",
+    A:"Alfa",B:"Bravo",C:"Charlie",D:"Delta",E:"Echo",F:"Foxtrot",G:"Golf",H:"Hotel",I:"India",
     J:"Juliett",K:"Kilo",L:"Lima",M:"Mike",N:"November",O:"Oscar",P:"Papa",Q:"Quebec",R:"Romeo",
     S:"Sierra",T:"Tango",U:"Uniform",V:"Victor",W:"Whiskey",X:"X-ray",Y:"Yankee",Z:"Zulu"
   };
@@ -67,6 +67,8 @@
     return frequency >= 118 && frequency <= 136.975;
   };
 
+  const isValidSquawk = value => /^[0-7]{4}$/.test(value);
+
   const isValidRunway = value => {
     const text = clean(value).toUpperCase().replace(/^(?:RUNWAY|RWY)\s*/,"");
     return /^(0?[1-9]|[12]\d|3[0-6])[LRC]?$/.test(text);
@@ -96,15 +98,45 @@
     return clean(value).replace(/^(?:RUNWAY|RWY)\s*/i,"");
   }
 
-  function delayedClimb(delay,altitude) {
-    if (!/^\d+$/.test(delay) || !altitude) return "";
+  function hasValidClimbDelay(delay,altitude) {
+    if (!/^\d+$/.test(delay) || !altitude) return false;
     const minutes = Number(delay);
-    if (!Number.isSafeInteger(minutes) || minutes < 1) return "";
+    return Number.isSafeInteger(minutes) && minutes >= 1;
+  }
+
+  function delayedClimb(delay,altitude) {
+    if (!hasValidClimbDelay(delay,altitude)) return "";
     return `After ${delay} minutes, climb to ${altitude}.`;
+  }
+
+  function delayedClimbClause(delay,altitude) {
+    if (!hasValidClimbDelay(delay,altitude)) return "";
+    return `after ${delay} minutes climb to ${altitude}`;
   }
 
   function speakFrequency(value) {
     return clean(value);
+  }
+
+  function readbackSentence(clauses) {
+    const included = [];
+    const seen = new Set();
+
+    clauses.forEach(value => {
+      const clause = String(value || "").trim().replace(/[,.]+$/,"");
+      const key = clause.toLocaleLowerCase();
+      if (!clause || seen.has(key)) return;
+      seen.add(key);
+      included.push(clause);
+    });
+
+    return included.length ? `${included.join(", ")}.` : "";
+  }
+
+  function sentence(value) {
+    const text = String(value || "").trim();
+    if (!text) return "";
+    return /[.!?]$/.test(text) ? text : `${text}.`;
   }
 
   function values() {
@@ -144,27 +176,20 @@
   }
 
   function generateIfr(d) {
-    const output = [];
-    if (d.callsign) output.push(d.callsign);
-
-    let clearance = d.destination ? `cleared to ${d.destination}` : "";
-    if (d.route) clearance += `${clearance ? " via " : "via "}${d.route}`;
-    if (clearance) output.push(clearance);
-
-    if (d.altitude) output.push(`climb and maintain ${d.altitude}`);
-    if (d.runway) output.push(`runway ${speakRunway(d.runway)} for departure`);
-    if (d.frequency) output.push(`departure frequency ${speakFrequency(d.frequency)}`);
-    if (/^[0-7]{4}$/.test(d.squawk)) output.push(`squawk ${d.squawk}`);
-
-    const infoLetter = d.information.toUpperCase().charAt(0);
-    if (ICAO[infoLetter]) output.push(`information ${ICAO[infoLetter]}`);
-
-    const cruiseInstruction = d.cruiseDelay
-      ? delayedClimb(d.cruiseDelay,d.cruisingAltitude)
-      : d.cruisingAltitude ? `Cruising altitude ${d.cruisingAltitude}.` : "";
-
-    return [output.length ? `${output.join(", ")}.` : "",cruiseInstruction]
-      .filter(Boolean).join(" ");
+    const clearance = [];
+    if (d.callsign) clearance.push(d.callsign);
+    if (d.destination || d.route) {
+      let routeClearance = d.destination ? `cleared to ${d.destination}` : "cleared";
+      if (d.route) routeClearance += `${routeClearance ? " via " : "via "}${d.route}`;
+      clearance.push(routeClearance);
+    }
+    if (d.runway) clearance.push(`departure runway ${speakRunway(d.runway)}`);
+    if (d.altitude) clearance.push(`maintain ${d.altitude}`);
+    const climbInstruction = delayedClimbClause(d.cruiseDelay,d.cruisingAltitude);
+    if (climbInstruction) clearance.push(climbInstruction);
+    if (d.frequency) clearance.push(`departure frequency ${d.frequency}`);
+    if (isValidSquawk(d.squawk)) clearance.push(`squawk ${d.squawk}`);
+    return readbackSentence(clearance);
   }
 
   function generateVfr(d) {
@@ -177,31 +202,35 @@
 
     const cruiseInstruction = delayedClimb(d.vfrCruiseDelay,d.vfrCruisingAltitude);
     if (cruiseInstruction) output.push(cruiseInstruction);
-    if (/^[0-7]{4}$/.test(d.vfrSquawk)) output.push(`squawk ${d.vfrSquawk}.`);
+    if (isValidSquawk(d.vfrSquawk)) output.push(`squawk ${d.vfrSquawk}.`);
     if (d.vfrAdditional) output.push(`${d.vfrAdditional}.`);
 
     return output.join(" ");
   }
 
   function generateTaxi(d) {
-    const output = [];
-    if (d.taxiCallsign) output.push(`${d.taxiCallsign},`);
-    if (d.taxiRoute) output.push(`taxi via ${speakAlphanumeric(d.taxiRoute)}.`);
-    if (d.taxiHold) output.push(`holding at ${speakAlphanumeric(d.taxiHold)}.`);
-    if (d.taxiShort) output.push(`hold short of ${speakRunway(d.taxiShort)}.`);
-    if (d.taxiCrossing) output.push(`crossing instructions: ${d.taxiCrossing}.`);
-    if (d.taxiOther) output.push(`${d.taxiOther}.`);
-    return output.join(" ");
+    const instructions = [];
+    let taxiRoute = d.taxiHold ? `Taxi to holding point ${d.taxiHold}` : "";
+    if (d.taxiRoute) taxiRoute += `${taxiRoute ? " via " : "Taxi via "}${d.taxiRoute}`;
+    if (taxiRoute) instructions.push(taxiRoute);
+    if (d.taxiShort) instructions.push(`hold short of ${d.taxiShort}`);
+    if (d.taxiCrossing) instructions.push(d.taxiCrossing);
+    if (d.taxiOther) instructions.push(d.taxiOther);
+    if (d.taxiCallsign) instructions.push(d.taxiCallsign);
+    return readbackSentence(instructions);
   }
 
   function generateDep(d) {
-    const output = [];
-    if (d.depCallsign) output.push(`${d.depCallsign},`);
-    if (d.depRunway) output.push(`runway ${speakRunway(d.depRunway)}.`);
-    if (d.depInstructions) output.push(`${d.depInstructions}.`);
-    if (d.depAltitude) output.push(`altitude ${d.depAltitude}.`);
-    if (d.depFrequency) output.push(`departure frequency ${speakFrequency(d.depFrequency)}.`);
-    return output.join(" ");
+    const instructions = [];
+    if (d.depRunway) {
+      instructions.push(`Runway ${speakRunway(d.depRunway)}`);
+      instructions.push("cleared for takeoff");
+    }
+    if (d.depInstructions) instructions.push(d.depInstructions);
+    if (d.depAltitude) instructions.push(`altitude ${d.depAltitude}`);
+    if (d.depFrequency) instructions.push(`departure frequency ${speakFrequency(d.depFrequency)}`);
+    if (d.depCallsign) instructions.push(d.depCallsign);
+    return readbackSentence(instructions);
   }
 
   function generateApp(d) {
@@ -324,11 +353,15 @@
 
     const squawkField = mode === "vfr" ? "vfrSquawk" : mode === "ifr" ? "squawk" : null;
 
-    if (squawkField && clean(data[squawkField]) && !/^[0-7]{4}$/.test(data[squawkField])) {
-      addError(squawkField,"Squawk must contain exactly four digits from 0 to 7.");
+    if (squawkField && clean(data[squawkField]) && !isValidSquawk(data[squawkField])) {
+      addError(squawkField,"Invalid Squawk");
     }
 
-    if (mode === "taxi" && !clean(data.taxiRoute) && !clean(data.taxiOther)) {
+    const taxiInstructions = [
+      data.taxiRoute,data.taxiHold,data.taxiShort,data.taxiCrossing,data.taxiOther
+    ];
+
+    if (mode === "taxi" && !taxiInstructions.some(value => clean(value))) {
       addError("taxiRoute","Enter a taxi route or other assigned taxi instruction.");
     }
 
@@ -620,23 +653,15 @@
     }
   }
 
-  // Remove only the unwanted buttons.
-  function removeUnwantedButtons() {
-    document.querySelectorAll("[data-generate]").forEach(button => button.remove());
-
-    document.querySelectorAll("button,[role='button']").forEach(button => {
-      const label = (button.textContent || "").trim().replace(/\s+/g," ").toUpperCase();
-
-      if (label === "STYLE" || label === "GENERATE READBACK") {
-        button.remove();
-      }
-    });
-  }
-
-  removeUnwantedButtons();
-
   document.querySelectorAll(".nav-item").forEach(button => {
     button.addEventListener("click",() => switchView(button.dataset.view));
+  });
+
+  document.querySelectorAll("[data-generate]").forEach(button => {
+    button.addEventListener("click",() => {
+      updateReadbacks();
+      $(`${button.dataset.generate}ReadbackPanel`)?.focus();
+    });
   });
 
   FIELD_IDS.forEach(id => {
@@ -743,7 +768,21 @@
   updateClock();
   setInterval(updateClock,1000);
 
-  const savedView = readStored("a24.view","ifr");
+  let savedView = "ifr";
+  try {
+    const storedView = localStorage.getItem("a24.view");
+    if (storedView !== null) {
+      try {
+        const decodedView = JSON.parse(storedView);
+        savedView = typeof decodedView === "string" ? decodedView : storedView;
+      } catch {
+        savedView = storedView;
+      }
+    }
+  } catch (error) {
+    console.error("Unable to read selected A24 view.",error);
+  }
+
   switchView(Object.hasOwn(viewNames,savedView) ? savedView : "ifr");
   updateReadbacks();
 
