@@ -110,6 +110,8 @@
   }
 
   function delayedClimbClause(delay,altitude) {
+    if (!altitude) return "";
+    if (!clean(delay)) return `climb to ${altitude}`;
     if (!hasValidClimbDelay(delay,altitude)) return "";
     return `after ${delay} minutes climb to ${altitude}`;
   }
@@ -377,8 +379,8 @@
         addError(delayField,"Climb delay must be a whole number of minutes greater than zero.");
       }
 
-      if (!!clean(data[delayField]) !== !!clean(data[altitudeField])) {
-        addWarning(delayField,"A delayed climb is read back only when both the delay and cruising altitude are provided.");
+      if (clean(data[delayField]) && !clean(data[altitudeField])) {
+        addWarning(delayField,"A climb delay is read back only when a cruising altitude is provided.");
       }
     }
 
