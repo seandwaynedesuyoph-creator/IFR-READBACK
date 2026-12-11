@@ -187,9 +187,8 @@
     if (d.altitude) clearance.push(`maintain ${d.altitude}`);
     const climbInstruction = delayedClimbClause(d.cruiseDelay,d.cruisingAltitude);
     if (climbInstruction) clearance.push(climbInstruction);
-    if (d.frequency) clearance.push(`departure frequency ${d.frequency}`);
     if (isValidSquawk(d.squawk)) clearance.push(`squawk ${d.squawk}`);
-    return readbackSentence(clearance);
+    return clearance.length ? `${clearance.join(", ")}.` : "";
   }
 
   function generateVfr(d) {
