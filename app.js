@@ -189,6 +189,7 @@
     if (d.altitude) clearance.push(`maintain ${d.altitude}`);
     const climbInstruction = delayedClimbClause(d.cruiseDelay,d.cruisingAltitude);
     if (climbInstruction) clearance.push(climbInstruction);
+    if (d.frequency) clearance.push(`departure frequency ${speakFrequency(d.frequency)}`);
     if (isValidSquawk(d.squawk)) clearance.push(`squawk ${d.squawk}`);
     return clearance.length ? `${clearance.join(", ")}.` : "";
   }
